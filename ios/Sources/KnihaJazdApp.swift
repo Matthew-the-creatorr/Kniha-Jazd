@@ -183,7 +183,7 @@ struct GPSResult {
     let fixes:Int
     let gaps:Int
 }
-@MainActor final class RideTracker:NSObject,ObservableObject,CLLocationManagerDelegate {
+@MainActor final class RideTracker:NSObject,ObservableObject,@preconcurrency CLLocationManagerDelegate {
     @Published var active=false
     @Published var distance=0.0
     @Published var fixCount=0

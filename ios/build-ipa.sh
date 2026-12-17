@@ -10,8 +10,24 @@ xcodebuild -project KnihaJazd.xcodeproj -scheme KnihaJazd -configuration Release
 app="$out/Build/Products/Release-iphoneos/KnihaJazd.app"
 bin="$app/KnihaJazd"
 test -x "$bin"
-xcrun lipo -verify_arch arm64 "$bin"
-xcrun vtool -show-build "$bin" | grep -E 'platform +IOS$'
+xcrun lipo "$bin" -verify_arch arm64
+xcrun vtool -show-build "$bin" | grep -E 'platform[[:space:]]+IOS[[:space:]]*
+plutil -lint "$app/Info.plist"
+test "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist")" = iPhoneOS
+test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = sk.knihajazd.mobile
+for key in NSCameraUsageDescription NSLocationWhenInUseUsageDescription; do
+  test -n "$(plutil -extract "$key" raw "$app/Info.plist")"
+done
+test "$(plutil -extract UIBackgroundModes.0 raw "$app/Info.plist")" = location
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/Payload"
+ditto --norsrc "$app" "$tmp/Payload/KnihaJazd.app"
+ipa=KnihaJazd-iPhone-v0.6-Unsigned.ipa
+(cd "$tmp" && /usr/bin/zip -qry "$ipa" Payload && unzip -tq "$ipa")
+mv "$tmp/$ipa" "$out/$ipa"
+shasum -a 256 "$out/$ipa"
+
 plutil -lint "$app/Info.plist"
 test "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist")" = iPhoneOS
 test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = sk.knihajazd.mobile
