@@ -1,4 +1,6 @@
-name: Build iOS Simulator
+name: Build iPhone IPA and simulator
+permissions:
+  contents: read
 on:
   push:
     paths:
@@ -8,6 +10,7 @@ on:
 jobs:
   ios:
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
@@ -20,14 +23,19 @@ jobs:
         run: |
           swiftc -parse-as-library ios/Sources/PrivateFuel.swift ios/Tests/FuelRegression.swift -o /tmp/kniha-fuel-tests
           /tmp/kniha-fuel-tests
+      - name: Build Release for physical iPhones and verify IPA for local signing
+        run: |
+          cd ios
+          bash build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KnihaJazd-iPhone-v0.6-Unsigned
+          path: ios/build-device/KnihaJazd-iPhone-v0.6-Unsigned.ipa
+          if-no-files-found: error
       - name: Build for iOS Simulator (no signing required)
         run: |
           cd ios
           xcodebuild -project KnihaJazd.xcodeproj -scheme KnihaJazd -configuration Debug -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
-      - name: Compile iPhone device target (unsigned validation)
-        run: |
-          cd ios
-          xcodebuild -project KnihaJazd.xcodeproj -scheme KnihaJazd -configuration Debug -sdk iphoneos -destination "generic/platform=iOS" -derivedDataPath build-device CODE_SIGNING_ALLOWED=NO build
       - name: Pack simulator app
         run: |
           ditto -c -k --sequesterRsrc --keepParent ios/build/Build/Products/Debug-iphonesimulator/KnihaJazd.app ios/KnihaJazd-v0.6-Simulator.zip

@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 import Vision
 import PhotosUI
+import ImageIO
 
 struct Trip: Codable, Identifiable {
     var id=UUID()
@@ -62,18 +63,31 @@ func durationText(_ start:Date,_ end:Date)->String {
     private var url:URL {
         FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("journal-v06.json")
     }
+    @Published private(set) var storageError:String?
+    private var readFailed=false
     init() {
-        if let raw=try? Data(contentsOf:url), let saved=try? JSONDecoder().decode(StoreBlob.self,from:raw){
-            data=saved
+        do {
+            let raw=try Data(contentsOf:url)
+            data=try JSONDecoder().decode(StoreBlob.self,from:raw)
+        } catch CocoaError.fileReadNoSuchFile {
+            return
+        } catch {
+            readFailed=true
+            storageError="Denník sa nepodarilo načítať. Pôvodný súbor zostal zachovaný. Skús aplikáciu znova otvoriť."
+            return
         }
         reallocateFuel()
     }
     func persist() {
-        guard let bytes=try? JSONEncoder().encode(data) else{return}
+        guard !readFailed else{return}
         do {
+            let bytes=try JSONEncoder().encode(data)
             try bytes.write(to:url,options:.atomic)
             try FileManager.default.setAttributes([.protectionKey:FileProtectionType.completeUntilFirstUserAuthentication],ofItemAtPath:url.path)
-        }catch { print("Unable to persist journal: \(error.localizedDescription)") }
+            storageError=nil
+        } catch {
+            storageError="Zmeny sa nepodarilo uložiť. Skontroluj voľné miesto a skús uložiť znova."
+        }
     }
     var sorted:[Trip] {data.trips.sorted { $0.end > $1.end }}
     var privateTotalKm:Double {
@@ -190,6 +204,11 @@ struct GPSResult {
     func start(){
         if active {return}
         let auth=manager.authorizationStatus
+        if auth == .denied || auth == .restricted {
+            wantsStart=false
+            status="Povoľ polohu v nastaveniach"
+            return
+        }
         guard auth == .authorizedWhenInUse || auth == .authorizedAlways else {
             wantsStart=true;manager.requestWhenInUseAuthorization();return
         }
@@ -201,20 +220,23 @@ struct GPSResult {
     }
     func locationManagerDidChangeAuthorization(_ manager:CLLocationManager){
         if wantsStart && (manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways){start()}
-        else if manager.authorizationStatus == .denied {wantsStart=false;status="Povoľ polohu v nastaveniach"}
+        else if manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted {wantsStart=false;status="Povoľ polohu v nastaveniach"}
     }
     func locationManager(_ manager:CLLocationManager,didFailWithError error:Error){gaps+=1;status="Výpadok GPS"}
     func locationManager(_ manager:CLLocationManager,didUpdateLocations updates:[CLLocation]){
         guard active else{return}
         for location in updates {
+            guard location.timestamp >= began, CLLocationCoordinate2DIsValid(location.coordinate) else {continue}
             guard location.horizontalAccuracy>=0 && location.horizontalAccuracy<=55 else {continue}
             if let previous=last {
                 let seconds=location.timestamp.timeIntervalSince(previous.timestamp)
                 let segment=location.distance(from:previous)
-                if seconds<=0 || seconds>45 {gaps+=1;last=location;fixCount+=1;continue}
+                guard seconds>0 else {continue}
+                if seconds>45 {gaps+=1;last=location;fixCount+=1;continue}
                 if segment>seconds*48+previous.horizontalAccuracy+location.horizontalAccuracy {gaps+=1;continue}
                 if segment>=max(3,(location.horizontalAccuracy+previous.horizontalAccuracy)/5) {distance+=segment/1000}
             }else{first=location}
+            status="GPS aktívne"
             last=location;fixCount+=1
         }
     }
@@ -238,11 +260,23 @@ struct GPSResult {
 
 func receiptText(_ image:UIImage,completion:@escaping(String)->Void){
     guard let cg=image.cgImage else {completion("");return}
+    let orientation:CGImagePropertyOrientation
+    switch image.imageOrientation {
+    case .up: orientation = .up
+    case .down: orientation = .down
+    case .left: orientation = .left
+    case .right: orientation = .right
+    case .upMirrored: orientation = .upMirrored
+    case .downMirrored: orientation = .downMirrored
+    case .leftMirrored: orientation = .leftMirrored
+    case .rightMirrored: orientation = .rightMirrored
+    @unknown default: orientation = .up
+    }
     DispatchQueue.global(qos:.userInitiated).async {
         let req=VNRecognizeTextRequest()
         req.recognitionLevel = .accurate
         req.usesLanguageCorrection=true
-        try? VNImageRequestHandler(cgImage:cg,options:[:]).perform([req])
+        try? VNImageRequestHandler(cgImage:cg,orientation:orientation,options:[:]).perform([req])
         let result=(req.results ?? []).compactMap{$0.topCandidates(1).first?.string}.joined(separator:"\n")
         DispatchQueue.main.async{completion(result)}
     }
@@ -311,7 +345,7 @@ struct ContentView:View {
                     Image(systemName:"steeringwheel").font(.title2).foregroundStyle(.purple)
                     VStack(alignment:.leading){
                         Text("Kniha jázd").font(.headline)
-                        Text("Evidencia jázd · v0.6").font(.caption2).foregroundStyle(.gray)
+                        Text("Evidencia jázd · v0.6.1").font(.caption2).foregroundStyle(.gray)
                     }
                     Spacer()
                     Button(action:toggleRide){
@@ -324,9 +358,17 @@ struct ContentView:View {
                     Button {showConfirmPair=journal.eligiblePair != nil}
                         label:{Image(systemName:"bell")}.buttonStyle(NeonCircle())
                 }
+                if let storageError=journal.storageError {
+                    Text(storageError).font(.caption).foregroundStyle(.orange)
+                }
+                if !tracker.active && tracker.status.hasPrefix("Povoľ") {
+                    Button(tracker.status) {
+                        if let url=URL(string:UIApplication.openSettingsURLString){UIApplication.shared.open(url)}
+                    }.font(.caption)
+                }
                 if tracker.active {
                     HStack {
-                        Label("GPS aktívne",systemImage:"location.fill")
+                        Label(tracker.status,systemImage:"location.fill")
                         Spacer()
                         Text(kilometers(tracker.distance))
                     }.font(.caption).padding(11).neonCard()
@@ -358,9 +400,9 @@ struct ContentView:View {
                 Task {
                     let origin=await tracker.city(ride.first)
                     let destination=await tracker.city(ride.last)
-                    if privacy=="Služobná" {
-                        startTown=origin
-                        endTown=destination
+                    if privacy=="Služobná", draft?.start == ride.start {
+                        if startTown=="Neznáme miesto" {startTown=origin}
+                        if endTown=="Neznáme miesto" {endTown=destination}
                     }
                 }
             }
@@ -434,7 +476,7 @@ struct ContentView:View {
                 ToolbarItem(placement:.confirmationAction){Button("Uložiť"){
                     let lit=Double(receiptLiters.replacingOccurrences(of:",",with:".")) ?? 0
                     let euro=Double(receiptTotal.replacingOccurrences(of:",",with:".")) ?? -1
-                    if lit>0 && euro>=0 {
+                    if lit.isFinite && lit>0 && euro.isFinite && euro>=0 {
                         var imageFile:String?=nil
                         if let bytes=receiptPhoto?.jpegData(compressionQuality:0.85) {
                             let filename="fuel-receipt-\(UUID().uuidString).jpg"

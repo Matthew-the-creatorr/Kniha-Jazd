@@ -22,7 +22,7 @@ Source files: Sources/KnihaJazdApp.swift and Sources/PrivateFuel.swift.
 5. Connect and trust the iPhone 15, select it as the build target, and press Run. Enable iPhone Developer Mode if requested.
 6. Allow precise location and start GPS tracking while the app is foregrounded.
 
-GitHub Actions currently produces a **non-installable-on-device iOS Simulator** build only; it also checks the fuel calculation using automated Swift tests.
+GitHub Actions builds a Release IPA for iPhone (arm64, iOS 16+) and a separate simulator ZIP. The IPA requires signing with an Apple provisioning profile before it can run on a phone. To reproduce the IPA locally on a Mac with Xcode and XcodeGen, run `cd ios && bash build-ipa.sh`. The output is in build-device. The automated tests cover fuel calculations. Camera and GPS require a real phone for verification.
 
 ## Outstanding practical limits
 - GPS precision, phone lock, receipt OCR accuracy, and background interruptions need testing on a real device.

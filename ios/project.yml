@@ -21,6 +21,8 @@ targets:
     info:
       path: Sources/Info.plist
       properties:
+        CFBundleShortVersionString: "0.6.1"
+        CFBundleVersion: "61"
         CFBundleDisplayName: Kniha jázd
         UILaunchScreen: {}
         NSLocationWhenInUseUsageDescription: Kniha jázd potrebuje presnú polohu počas zaznamenávania jazdy.
